@@ -10,3 +10,7 @@ class StreamSource(OpenCVVideoSource):
         if not isinstance(url, str) or not url.strip():
             raise ValueError("A non-empty stream URL is required")
         super().__init__(url, "network stream", backend)
+
+    @property
+    def is_live(self) -> bool:
+        return True

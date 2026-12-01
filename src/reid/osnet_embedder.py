@@ -2,6 +2,7 @@
 
 from pathlib import Path
 from typing import Optional, Sequence
+import warnings
 
 import cv2
 import numpy as np
@@ -35,6 +36,10 @@ class OSNetEmbedder:
             raise ValueError("This baseline currently supports model_name 'osnet_x0_25'")
 
         try:
+            warnings.filterwarnings(
+                "ignore", message="Cython evaluation.*", category=UserWarning,
+                module=r"torchreid\.metrics\.rank",
+            )
             import torch
             from torchreid.models import build_model
             from torchreid.utils import load_pretrained_weights

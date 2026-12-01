@@ -5,6 +5,7 @@ from .embedding_aggregator import TrackEmbeddingAggregator
 from .global_identity_manager import GlobalIdentityManager
 from .osnet_embedder import OSNetEmbedder
 from .service import ReIDService
+from .face_embedder import FaceEmbedder
 
 __all__ = [
     "OSNetEmbedder",
@@ -12,4 +13,5 @@ __all__ = [
     "GlobalIdentityManager",
     "ReIDService",
     "extract_person_crop",
+    "FaceEmbedder",
 ]

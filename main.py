@@ -1,5 +1,7 @@
 """Load project configuration and run the Day 1 detection/tracking pipeline."""
 
+import argparse
+import logging
 from pathlib import Path
 import sys
 
@@ -7,9 +9,25 @@ import cv2
 import yaml
 
 from src.detection.detector import PersonDetector
-from src.input import MultiCameraSource, StreamSource, VideoFileSource, WebcamSource
+from src.counting import ZoneManager
+from src.crowd import CrowdAnalyzer
+from src.geometry import CameraTopology
+from src.input import ConcurrentMultiCameraSource, MultiCameraSource, StreamSource, VideoFileSource, WebcamSource
 from src.pipeline.cv_person_detection_pipeline import CVPersonDetectionPipeline
-from src.reid import GlobalIdentityManager, OSNetEmbedder, ReIDService, TrackEmbeddingAggregator
+from src.reid import FaceEmbedder, GlobalIdentityManager, OSNetEmbedder, ReIDService, TrackEmbeddingAggregator
+from src.storage import SQLiteIdentityStore
+
+
+def configure_logging(project_root: Path) -> None:
+    """Write Re-ID decisions to a reviewable log as well as the terminal."""
+    log_path = project_root / "outputs" / "logs" / "pipeline.log"
+    log_path.parent.mkdir(parents=True, exist_ok=True)
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s | %(levelname)s | %(name)s | %(message)s",
+        handlers=[logging.FileHandler(log_path, encoding="utf-8"), logging.StreamHandler()],
+        force=True,
+    )
 
 
 def create_video_source(config: dict):
@@ -60,6 +78,8 @@ def create_multicamera_source(input_config: dict, project_root: Path):
             else:
                 source_config["source"] = resolved_path
         sources[source_id] = create_video_source(source_config)
+    if input_config.get("concurrent_live_sources", False):
+        return ConcurrentMultiCameraSource(sources, input_config.get("live_buffer_size", 2))
     return MultiCameraSource(sources)
 
 
@@ -70,6 +90,9 @@ def build_pipeline(config: dict, project_root: Path) -> CVPersonDetectionPipelin
     tracking_config = config.get("tracking", {})
     processing_config = config.get("processing", {})
     reid_config = config.get("reid", {})
+    zones_config = config.get("zones", [])
+    crowd_config = config.get("crowd", {})
+    topology_config = config.get("camera_topology", {})
 
     source = create_multicamera_source(input_config, project_root)
     tracker_name = tracking_config.get("name", "bytetrack").lower()
@@ -104,6 +127,7 @@ def build_pipeline(config: dict, project_root: Path) -> CVPersonDetectionPipelin
             history_size=reid_config.get("track_embedding_history_size", 10),
             update_interval=reid_config.get("embedding_update_interval", 10),
         )
+        topology = CameraTopology(topology_config.get("transitions")) if topology_config.get("enabled", False) else None
         identity_manager = GlobalIdentityManager(
             match_threshold=reid_config.get("match_threshold", 0.70),
             ambiguity_margin=reid_config.get("ambiguity_margin", 0.03),
@@ -112,7 +136,21 @@ def build_pipeline(config: dict, project_root: Path) -> CVPersonDetectionPipelin
             ),
             active_track_timeout_seconds=reid_config.get("active_track_timeout_seconds", 2.0),
             history_size=reid_config.get("gallery_history_size", 100),
+            store=SQLiteIdentityStore(
+                str(project_root / reid_config.get("database_path", "data/identity_gallery.db"))
+            ) if reid_config.get("persistence_enabled", True) else None,
+            transition_validator=topology,
+            face_match_threshold=reid_config.get("face_match_threshold", 0.45),
         )
+        face_embedder = None
+        face_config = reid_config.get("face", {})
+        if face_config.get("enabled", False):
+            detector_path = project_root / face_config["detector_model"]
+            recognizer_path = project_root / face_config["recognizer_model"]
+            if not detector_path.is_file() or not recognizer_path.is_file():
+                raise FileNotFoundError("Face Re-ID models are missing; run scripts/download_face_models.py or disable reid.face.enabled")
+            face_embedder = FaceEmbedder(str(detector_path), str(recognizer_path),
+                face_config.get("min_face_size", 48), face_config.get("min_confidence", 0.85), face_config.get("min_blur_variance", 30.0))
         reid_service = ReIDService(
             embedder=embedder,
             aggregator=aggregator,
@@ -120,28 +158,47 @@ def build_pipeline(config: dict, project_root: Path) -> CVPersonDetectionPipelin
             min_crop_width=reid_config.get("min_crop_width", 16),
             min_crop_height=reid_config.get("min_crop_height", 32),
             min_track_embeddings=reid_config.get("min_track_embeddings", 3),
+            new_identity_min_embeddings=reid_config.get("new_identity_min_embeddings", 5),
+            face_embedder=face_embedder,
         )
+
+    zone_manager = ZoneManager.from_config(zones_config) if zones_config else None
+    crowd_analyzer = CrowdAnalyzer(crowd_config.get("thresholds"), crowd_config.get("hysteresis_percentage", 5.0)) if zone_manager else None
 
     return CVPersonDetectionPipeline(
         source=source,
         detector=detector,
         tracking_enabled=tracking_config.get("enabled", True),
         tracker_config=tracking_config.get("bytetrack", {}),
-        display=processing_config.get("display", True),
+        display=processing_config.get("display", False),
         save_output=processing_config.get("save_output", True),
         output_path=output_path,
         output_fps=processing_config.get("fallback_fps", 30.0),
         output_codec=processing_config.get("codec", "mp4v"),
         reid_service=reid_service,
+        zone_manager=zone_manager,
+        crowd_analyzer=crowd_analyzer,
     )
 
 
 def main() -> int:
     project_root = Path(__file__).resolve().parent
     config_path = project_root / "configs" / "default.yaml"
+    parser = argparse.ArgumentParser(description="Run the CV person detection pipeline")
+    parser.add_argument("--reset-identities", action="store_true", help="clear the persistent Global-ID gallery")
+    arguments = parser.parse_args()
     try:
+        configure_logging(project_root)
         with config_path.open(encoding="utf-8") as config_file:
             config = yaml.safe_load(config_file) or {}
+        if arguments.reset_identities:
+            reid_config = config.get("reid", {})
+            database_path = project_root / reid_config.get("database_path", "data/identity_gallery.db")
+            store = SQLiteIdentityStore(str(database_path))
+            store.reset()
+            store.close()
+            print(f"Reset persistent identities in {database_path}")
+            return 0
         pipeline = build_pipeline(config, project_root)
         frame_totals = pipeline.run()
         for source_id, count in frame_totals.items():

@@ -4,6 +4,7 @@ __pycache__/
 *.pt
 models/*.pth
 models/*.pth.tar
+data/*.db
 
 outputs/videos/*
 !outputs/videos/.gitkeep

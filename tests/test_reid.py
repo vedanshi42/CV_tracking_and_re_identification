@@ -1,6 +1,7 @@
 """Re-ID units using deterministic embeddings; no model download is required."""
 
 import unittest
+from pathlib import Path
 
 import numpy as np
 
@@ -8,6 +9,7 @@ from src.reid.crop import extract_person_crop
 from src.reid.embedding_aggregator import TrackEmbeddingAggregator, normalize_embedding
 from src.reid.global_identity_manager import GlobalIdentityManager
 from src.reid.service import ReIDService
+from src.storage.identity_store import SQLiteIdentityStore
 from src.tracking.tracker import TrackedObject
 
 
@@ -48,8 +50,8 @@ class ReIDTests(unittest.TestCase):
         first = manager.assign("cam_a", 3, np.array([1.0, 0.0]), timestamp=1.0)
         second = manager.assign("cam_b", 1, np.array([0.99, 0.01]), timestamp=2.0)
 
-        self.assertEqual(first.status, "created")
-        self.assertEqual(second.status, "matched")
+        self.assertEqual(first.status, "NEW_IDENTITY")
+        self.assertEqual(second.status, "MATCH")
         self.assertEqual(second.global_id, first.global_id)
         self.assertEqual(manager.global_id_for("cam_a", 3), manager.global_id_for("cam_b", 1))
         self.assertEqual(manager.identities[first.global_id].camera_ids, {"cam_a", "cam_b"})
@@ -59,8 +61,23 @@ class ReIDTests(unittest.TestCase):
         first = manager.assign("cam_a", 1, np.array([1.0, 0.0]), timestamp=1.0)
         second = manager.assign("cam_b", 1, np.array([0.0, 1.0]), timestamp=2.0)
 
-        self.assertEqual(second.status, "created")
+        self.assertEqual(second.status, "NEW_IDENTITY")
         self.assertNotEqual(first.global_id, second.global_id)
+
+    def test_reliable_face_evidence_matches_when_body_appearance_is_weak(self):
+        manager = GlobalIdentityManager(match_threshold=0.9, face_match_threshold=0.8, allow_simultaneous_cross_camera=True)
+        first = manager.assign("cam_a", 1, np.array([1.0, 0.0]), face_embedding=np.array([0.0, 1.0]), timestamp=1.0)
+        matched = manager.assign("cam_b", 2, np.array([0.0, 1.0]), face_embedding=np.array([0.0, 1.0]), timestamp=2.0)
+        self.assertEqual(matched.status, "FACE_MATCH")
+        self.assertEqual(matched.global_id, first.global_id)
+
+    def test_conflicting_face_and_body_evidence_is_deferred(self):
+        manager = GlobalIdentityManager(match_threshold=0.8, face_match_threshold=0.8, allow_simultaneous_cross_camera=True)
+        manager.assign("cam_a", 1, np.array([1.0, 0.0]), face_embedding=np.array([1.0, 0.0]), timestamp=1.0)
+        manager.assign("cam_b", 1, np.array([0.0, 1.0]), face_embedding=np.array([0.0, 1.0]), timestamp=2.0)
+        result = manager.assign("cam_c", 1, np.array([1.0, 0.0]), face_embedding=np.array([0.0, 1.0]), timestamp=3.0)
+        self.assertEqual(result.status, "FACE_BODY_CONFLICT")
+        self.assertIsNone(result.global_id)
 
     def test_ambiguous_match_is_left_unassigned(self):
         manager = GlobalIdentityManager(
@@ -72,7 +89,7 @@ class ReIDTests(unittest.TestCase):
         manager.assign("cam_b", 1, np.array([0.0, 1.0]), timestamp=2.0)
         result = manager.assign("cam_c", 1, np.array([1.0, 1.0]), timestamp=3.0)
 
-        self.assertEqual(result.status, "ambiguous")
+        self.assertEqual(result.status, "AMBIGUOUS")
         self.assertIsNone(result.global_id)
         self.assertIsNone(manager.global_id_for("cam_c", 1))
 
@@ -81,8 +98,8 @@ class ReIDTests(unittest.TestCase):
         first = manager.assign("cam_a", 1, np.array([1.0, 0.0]), timestamp=1.0)
         conflicting = manager.assign("cam_b", 1, np.array([1.0, 0.0]), timestamp=2.0)
 
-        self.assertEqual(first.status, "created")
-        self.assertEqual(conflicting.status, "active_conflict")
+        self.assertEqual(first.status, "NEW_IDENTITY")
+        self.assertEqual(conflicting.status, "ACTIVE_IDENTITY_CONFLICT")
         self.assertIsNone(conflicting.global_id)
 
     def test_service_uses_crops_and_persists_known_global_identity(self):
@@ -94,6 +111,7 @@ class ReIDTests(unittest.TestCase):
             aggregator=TrackEmbeddingAggregator(update_interval=1),
             identity_manager=GlobalIdentityManager(match_threshold=0.8),
             min_track_embeddings=1,
+            new_identity_min_embeddings=1,
         )
 
         ids = service.identify("cam_a", frame, [track], frame_sequence=1, timestamp=1.0)
@@ -102,6 +120,77 @@ class ReIDTests(unittest.TestCase):
         self.assertEqual(ids, {9: 1})
         self.assertEqual(known_ids, {9: 1})
         self.assertEqual(embedder.calls, [1, 1])
+
+    def test_identity_decision_is_deferred_until_new_identity_evidence_is_ready(self):
+        manager = GlobalIdentityManager(match_threshold=0.9, allow_simultaneous_cross_camera=True)
+        manager.assign("cam_a", 1, np.array([1.0, 0.0]), timestamp=1.0)
+        deferred = manager.assign(
+            "cam_b", 1, np.array([0.0, 1.0]), timestamp=2.0, allow_new_identity=False
+        )
+        created = manager.assign(
+            "cam_b", 1, np.array([0.0, 1.0]), timestamp=3.0, allow_new_identity=True
+        )
+
+        self.assertEqual(deferred.status, "MATCH_DEFERRED")
+        self.assertIsNone(deferred.global_id)
+        self.assertEqual(created.status, "NEW_IDENTITY")
+
+    def test_identity_store_restores_gallery_and_sequence(self):
+        database_path = Path("data/.identity_store_test.db")
+        if database_path.exists():
+            database_path.unlink()
+        try:
+            first_store = SQLiteIdentityStore(database_path)
+            first_manager = GlobalIdentityManager(store=first_store, allow_simultaneous_cross_camera=True)
+            first = first_manager.assign("cam_a", 4, np.array([1.0, 0.0]), timestamp=1.0)
+            first_store.close()
+
+            restored_store = SQLiteIdentityStore(database_path)
+            restored_manager = GlobalIdentityManager(store=restored_store, allow_simultaneous_cross_camera=True)
+            matched = restored_manager.assign("cam_b", 2, np.array([1.0, 0.0]), timestamp=2.0)
+            created = restored_manager.assign("cam_c", 1, np.array([0.0, 1.0]), timestamp=3.0)
+            restored_store.close()
+            self.assertEqual(matched.global_id, first.global_id)
+            self.assertEqual(created.global_id, first.global_id + 1)
+        finally:
+            if database_path.exists():
+                database_path.unlink()
+
+    def test_restart_does_not_reuse_old_local_track_mapping(self):
+        database_path = Path("data/.identity_store_test.db")
+        if database_path.exists():
+            database_path.unlink()
+        try:
+            first_store = SQLiteIdentityStore(database_path)
+            first_manager = GlobalIdentityManager(store=first_store, match_threshold=0.95)
+            first = first_manager.assign("cam_a", 1, np.array([1.0, 0.0]), timestamp=1.0)
+            first_store.close()
+
+            restored_store = SQLiteIdentityStore(database_path)
+            restored_manager = GlobalIdentityManager(store=restored_store, match_threshold=0.95)
+            second = restored_manager.assign("cam_a", 1, np.array([0.0, 1.0]), timestamp=2.0)
+            restored_store.close()
+            self.assertEqual(second.status, "NEW_IDENTITY")
+            self.assertNotEqual(second.global_id, first.global_id)
+        finally:
+            if database_path.exists():
+                database_path.unlink()
+
+    def test_identity_store_reset_clears_gallery(self):
+        database_path = Path("data/.identity_store_test.db")
+        if database_path.exists():
+            database_path.unlink()
+        try:
+            store = SQLiteIdentityStore(database_path)
+            manager = GlobalIdentityManager(store=store)
+            manager.assign("cam_a", 1, np.array([1.0, 0.0]), timestamp=1.0)
+            manager.reset()
+            self.assertEqual(manager.identities, {})
+            self.assertEqual(store.load_identities(), [])
+            store.close()
+        finally:
+            if database_path.exists():
+                database_path.unlink()
 
 
 if __name__ == "__main__":

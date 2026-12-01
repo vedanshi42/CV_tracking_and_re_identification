@@ -53,6 +53,11 @@ class OpenCVVideoSource(VideoSource):
     def eof_is_normal(self) -> bool:
         return False
 
+    @property
+    def is_live(self) -> bool:
+        """Whether this source should be independently captured in real time."""
+        return False
+
     def release(self) -> None:
         if self.capture is not None:
             self.capture.release()

@@ -174,3 +174,35 @@ The checkpoint can be downloaded with:
 ```powershell
 .\.venv\Scripts\gdown.exe https://drive.google.com/uc?id=1z1UghYvOTtjx7kEoRfmqSMu-z62J6MAj -O models\osnet_x0_25_market1501.pth.tar
 ```
+
+## Current improvements
+
+- Global IDs persist in SQLite at `data/identity_gallery.db` and are restored
+  on the next run.
+- Re-ID decisions record candidate score, second-best score, margin, threshold,
+  and reason. This makes mismatches inspectable in logs and pipeline state.
+- Live webcams and streams can use independent short frame buffers through
+  `input.concurrent_live_sources`.
+- YAML can define polygon zones. Current visible local tracks are counted using
+  each box's bottom-centre point. `CrowdAnalyzer` classifies zone occupancy from
+  configured capacity thresholds.
+- Optional topology configuration can prevent impossible camera transitions.
+- `python main.py` opens one simple OpenCV dashboard window. Live camera feeds
+  are shown on the left; current people, Global IDs, camera status, zone counts,
+  and crowd level appear on the right. Press `Q` or `Esc` to stop cleanly.
+- Face Re-ID uses OpenCV YuNet detection plus SFace embeddings, sampled only
+  when body Re-ID samples a valid person crop. Face and body evidence remain
+  independent: a reliable face can recover a weak body match, while conflicting
+  evidence is deferred rather than merged. Download models once with
+  `python scripts/download_face_models.py`.
+
+Clear the persistent anonymous identity gallery only when intended:
+
+```powershell
+.\.venv\Scripts\python.exe main.py --reset-identities
+```
+
+Further details are in [architecture](docs/architecture.md),
+[identity matching](docs/identity_matching.md), [database](docs/database.md),
+[camera configuration](docs/camera_configuration.md), and
+[limitations](docs/limitations.md).

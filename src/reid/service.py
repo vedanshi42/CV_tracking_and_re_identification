@@ -22,15 +22,19 @@ class ReIDService:
         min_crop_width: int = 16,
         min_crop_height: int = 32,
         min_track_embeddings: int = 3,
+        new_identity_min_embeddings: int = 5,
+        face_embedder=None,
     ):
-        if min_track_embeddings < 1:
-            raise ValueError("min_track_embeddings must be at least one")
+        if min_track_embeddings < 1 or new_identity_min_embeddings < min_track_embeddings:
+            raise ValueError("new identity observations must be at least min_track_embeddings")
         self.embedder = embedder
         self.aggregator = aggregator
         self.identity_manager = identity_manager
         self.min_crop_width = int(min_crop_width)
         self.min_crop_height = int(min_crop_height)
         self.min_track_embeddings = int(min_track_embeddings)
+        self.new_identity_min_embeddings = int(new_identity_min_embeddings)
+        self.face_embedder = face_embedder
 
     def identify(
         self,
@@ -44,6 +48,7 @@ class ReIDService:
         sampled_tracks, crops = [], []
         global_ids = {}
         for track in tracks:
+            self.identity_manager.mark_track_active(camera_id, track.track_id, timestamp)
             known_id = self.identity_manager.global_id_for(camera_id, track.track_id)
             if known_id is not None:
                 global_ids[track.track_id] = known_id
@@ -59,21 +64,30 @@ class ReIDService:
                 sampled_tracks.append(track)
                 crops.append(crop)
 
-        for track, embedding in zip(sampled_tracks, self.embedder.embed(crops)):
+        for track, crop, embedding in zip(sampled_tracks, crops, self.embedder.embed(crops)):
             representative = self.aggregator.add(
                 camera_id,
                 track.track_id,
                 frame_sequence,
                 embedding,
             )
-            if self.aggregator.count(camera_id, track.track_id) < self.min_track_embeddings:
+            observation_count = self.aggregator.count(camera_id, track.track_id)
+            if observation_count < self.min_track_embeddings:
                 continue
             assignment = self.identity_manager.assign(
                 camera_id,
                 track.track_id,
                 representative,
                 timestamp,
+                allow_new_identity=observation_count >= self.new_identity_min_embeddings,
+                face_embedding=self.face_embedder.embed(crop) if self.face_embedder is not None else None,
             )
             if assignment.global_id is not None:
                 global_ids[track.track_id] = assignment.global_id
         return global_ids
+
+    def close(self) -> None:
+        """Close optional persistent identity storage."""
+        store = self.identity_manager.store
+        if store is not None:
+            store.close()

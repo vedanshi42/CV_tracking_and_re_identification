@@ -4,6 +4,7 @@ project:
 input:
   # Add one entry per camera. Each id is carried with every frame packet so
   # trackers and other downstream modules can keep per-camera state.
+  # yolo26
   sources:
     - id: camera_1
       source_type: webcam
@@ -12,18 +13,21 @@ input:
     # - id: entrance_file
     #   source_type: video_file
     #   video_path: data/videos/entrance.mp4
-    # - id: phone_camera
-    #   source_type: stream
-    #   stream_url: "http://192.168.1.20:8080/video"
+    - id: phone_camera
+      source_type: stream
+      stream_url: "http://172.23.0.69:5000/video"
 
   # OpenCV chooses an appropriate backend by default. Set a numeric OpenCV
   # backend id per source or here for all sources when needed.
   backend: null
+  concurrent_live_sources: true
+  live_buffer_size: 2
 
 detection:
-  model: yolo11n.pt
+  # yolo11s improves person-box quality over yolo11n at a moderate speed cost.
+  model: yolo11s.pt
   # Keep low-score person boxes so ByteTrack can use its second association step.
-  confidence_threshold: 0.26
+  confidence_threshold: 0.50
   person_class_id: 0
   # null selects the best available device; examples: cpu, 0
   device: null
@@ -52,6 +56,8 @@ reid:
   embedding_update_interval: 10
   track_embedding_history_size: 10
   min_track_embeddings: 3
+  # Wait for extra evidence before creating a new identity when a gallery exists.
+  new_identity_min_embeddings: 5
   min_crop_width: 41
   min_crop_height: 50
   # Cosine matching: uncertain or close competing matches remain unassigned.
@@ -60,8 +66,45 @@ reid:
   allow_simultaneous_cross_camera: false
   active_track_timeout_seconds: 2.0
   gallery_history_size: 100
+  persistence_enabled: true
+  database_path: data/identity_gallery.db
+  face_match_threshold: 0.45
+  face:
+    enabled: true
+    detector_model: models/face_detection_yunet_2023mar.onnx
+    recognizer_model: models/face_recognition_sface_2021dec.onnx
+    min_face_size: 48
+    min_confidence: 0.85
+    min_blur_variance: 30.0
+
+# Each polygon uses pixel coordinates for its configured camera.
+zones: []
+# Example:
+# - id: lobby
+#   name: Lobby
+#   camera_id: camera_1
+#   polygon: [[100, 100], [400, 100], [400, 500], [100, 500]]
+#   capacity: 20
+#   area_square_meters: 25.0
+
+crowd:
+  hysteresis_percentage: 5
+  thresholds:
+    moderate: 70
+    high: 90
+    critical: 100
+
+camera_topology:
+  enabled: false
+  transitions: []
+# Example:
+# - from_camera: entrance
+#   to_camera: lobby
+#   min_seconds: 0
+#   max_seconds: 15
 
 processing:
+  # One simple OpenCV dashboard window: feeds on the left, live stats on the right.
   display: true
   save_output: true
   output_path: outputs/videos/tracked_output.mp4

@@ -1,6 +1,6 @@
 """Read frames from several named sources through one small interface."""
 
-from time import monotonic
+from time import time
 from typing import Dict, Mapping, Optional
 
 from .video_source import FramePacket, VideoSource
@@ -56,7 +56,7 @@ class MultiCameraSource:
                 frame=frame,
                 metadata=source.metadata,
                 sequence=self._sequences[source_id],
-                timestamp=monotonic(),
+                timestamp=time(),
             )
             still_active.append(source_id)
 
