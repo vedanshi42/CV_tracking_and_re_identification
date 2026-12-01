@@ -133,9 +133,14 @@ main.py
 
 ## Current limitations
 
-- Live feeds are read sequentially. Slow streams can delay later feeds, and frames are not timestamp-synchronized.
-- Track IDs remain local to each camera. Day 3 adds optional appearance-based
-  Global IDs; zones, counting, and crowd analysis are future work.
+- Live webcams and streams are captured independently with a small latest-frame
+  buffer. This reduces blocking but is not hardware-level synchronization.
+- Global IDs are conservative estimates based on visible body/face appearance.
+  Similar clothing, occlusion, blur, and poor lighting can still prevent a
+  reliable match; uncertain tracks intentionally remain unassigned.
+- Camera-local track IDs are never restored as live mappings after restart:
+  ByteTrack can reuse IDs such as `L:1`, so persistent associations are history
+  only and every new run requires fresh Re-ID evidence.
 - Output encoding depends on the OpenCV build and installed codecs.
 - A network URL can be selected and attempted, but whether it connects depends on reachability, credentials, stream format, and the installed backend.
 
@@ -177,8 +182,9 @@ The checkpoint can be downloaded with:
 
 ## Current improvements
 
-- Global IDs persist in SQLite at `data/identity_gallery.db` and are restored
-  on the next run.
+- Global-ID appearance galleries persist in SQLite at `data/identity_gallery.db`
+  and are available on the next run; old local track mappings are retained only
+  as history and are not reused.
 - Re-ID decisions record candidate score, second-best score, margin, threshold,
   and reason. This makes mismatches inspectable in logs and pipeline state.
 - Live webcams and streams can use independent short frame buffers through
@@ -195,6 +201,15 @@ The checkpoint can be downloaded with:
   independent: a reliable face can recover a weak body match, while conflicting
   evidence is deferred rather than merged. Download models once with
   `python scripts/download_face_models.py`.
+- The local OpenCV board preserves feed aspect ratios and automatically fits the
+  display. It groups people/Global-ID counts, camera health, and zone state in a
+  readable side panel.
+- Current conservative Re-ID defaults require five sampled embeddings for a new
+  local track, use a body threshold of `0.85`, and reject close body candidates
+  with an ambiguity margin below `0.08`. When usable face evidence conflicts
+  with a stored face embedding, the body-only match is deferred.
+- Matching decisions, including face availability and face similarity, are
+  recorded in `outputs/logs/pipeline.log`.
 
 Clear the persistent anonymous identity gallery only when intended:
 

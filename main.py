@@ -159,6 +159,7 @@ def build_pipeline(config: dict, project_root: Path) -> CVPersonDetectionPipelin
             min_crop_height=reid_config.get("min_crop_height", 32),
             min_track_embeddings=reid_config.get("min_track_embeddings", 3),
             new_identity_min_embeddings=reid_config.get("new_identity_min_embeddings", 5),
+            known_identity_min_embeddings=reid_config.get("known_identity_min_embeddings", 5),
             face_embedder=face_embedder,
         )
 

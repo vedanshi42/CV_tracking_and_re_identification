@@ -33,6 +33,8 @@ class MatchDiagnostic:
     threshold: float
     decision: str
     reason: str
+    face_similarity: Optional[float] = None
+    face_available: bool = False
 
 
 @dataclass
@@ -125,35 +127,38 @@ class GlobalIdentityManager:
         second_similarity = candidates[1][1] if len(candidates) > 1 else None
         margin = best_similarity - second_similarity if second_similarity is not None else None
         face_id, face_similarity = self._best_face_candidate(face_feature)
+        candidate_face_similarity = self._face_similarity(best_id, face_feature)
         if face_id is not None and face_similarity >= self.face_match_threshold:
             if best_similarity is not None and best_similarity >= self.match_threshold and face_id != best_id:
                 return self._defer(key, best_id, best_similarity, second_similarity, margin, "FACE_BODY_CONFLICT")
             if best_similarity is None or best_similarity < self.match_threshold:
                 if self._conflicts_with_active_track(face_id, key):
-                    return self._defer(key, face_id, face_similarity, None, None, "ACTIVE_IDENTITY_CONFLICT")
-                return self._record_assignment(face_id, key, feature, now, "FACE_MATCH", face_similarity, face_embedding=face_feature)
+                    return self._defer(key, face_id, face_similarity, None, None, "ACTIVE_IDENTITY_CONFLICT", face_similarity, True)
+                return self._record_assignment(face_id, key, feature, now, "FACE_MATCH", face_similarity, face_embedding=face_feature, face_similarity=face_similarity, face_available=True)
 
         if not candidates:
             if allow_new_identity:
                 return self._create_identity(key, feature, now, "NEW_IDENTITY", None, face_embedding=face_feature)
-            return self._defer(key, best_id, best_similarity, second_similarity, margin, "INSUFFICIENT_OBSERVATIONS")
+            return self._defer(key, best_id, best_similarity, second_similarity, margin, "INSUFFICIENT_OBSERVATIONS", face_similarity, face_feature is not None)
         if best_similarity < self.match_threshold:
             if allow_new_identity:
                 return self._create_identity(key, feature, now, "NEW_IDENTITY", best_similarity, face_embedding=face_feature)
-            return self._defer(key, best_id, best_similarity, second_similarity, margin, "MATCH_DEFERRED")
+            return self._defer(key, best_id, best_similarity, second_similarity, margin, "MATCH_DEFERRED", face_similarity, face_feature is not None)
         if margin is not None and margin < self.ambiguity_margin:
-            return self._defer(key, best_id, best_similarity, second_similarity, margin, "AMBIGUOUS")
+            return self._defer(key, best_id, best_similarity, second_similarity, margin, "AMBIGUOUS", face_similarity, face_feature is not None)
         if self._conflicts_with_active_track(best_id, key):
             return self._defer(
-                key, best_id, best_similarity, second_similarity, margin, "ACTIVE_IDENTITY_CONFLICT"
+                key, best_id, best_similarity, second_similarity, margin, "ACTIVE_IDENTITY_CONFLICT", face_similarity, face_feature is not None
             )
+        if face_feature is not None and self.identities[best_id].face_embedding is not None and candidate_face_similarity < self.face_match_threshold:
+            return self._defer(key, best_id, best_similarity, second_similarity, margin, "FACE_BODY_CONFLICT", candidate_face_similarity, True)
         topology_decision = self._validate_transition(best_id, camera_id, now)
         if topology_decision is not None and not topology_decision.allowed:
             return self._defer(
-                key, best_id, best_similarity, second_similarity, margin, "TOPOLOGY_CONFLICT"
+                key, best_id, best_similarity, second_similarity, margin, "TOPOLOGY_CONFLICT", face_similarity, face_feature is not None
             )
         return self._record_assignment(
-            best_id, key, feature, now, "MATCH", best_similarity, second_similarity, margin, face_embedding=face_feature
+            best_id, key, feature, now, "MATCH", best_similarity, second_similarity, margin, face_embedding=face_feature, face_similarity=candidate_face_similarity, face_available=face_feature is not None
         )
 
     def global_id_for(self, camera_id: str, local_track_id: int) -> Optional[int]:
@@ -181,6 +186,8 @@ class GlobalIdentityManager:
         second_similarity: Optional[float] = None,
         margin: Optional[float] = None,
         face_embedding: Optional[np.ndarray] = None,
+        face_similarity: Optional[float] = None,
+        face_available: bool = False,
     ) -> IdentityAssignment:
         global_id = self._next_global_id
         self._next_global_id += 1
@@ -200,7 +207,7 @@ class GlobalIdentityManager:
             similarity,
             second_similarity,
             margin,
-            face_embedding=face_embedding,
+            face_embedding=face_embedding, face_similarity=face_similarity, face_available=face_available,
         )
 
     def _record_assignment(
@@ -214,6 +221,8 @@ class GlobalIdentityManager:
         second_similarity: Optional[float] = None,
         margin: Optional[float] = None,
         face_embedding: Optional[np.ndarray] = None,
+        face_similarity: Optional[float] = None,
+        face_available: bool = False,
     ) -> IdentityAssignment:
         identity = self.identities[global_id]
         identity.embedding = normalize_embedding(identity.embedding + feature)
@@ -223,7 +232,7 @@ class GlobalIdentityManager:
         identity.camera_ids.add(local_key[0])
         identity.last_seen_timestamp = timestamp
         diagnostic = self._diagnostic(
-            local_key, global_id, similarity, second_similarity, margin, decision, "local association updated"
+            local_key, global_id, similarity, second_similarity, margin, decision, "local association updated", face_similarity, face_available
         )
         observation = IdentityObservation(
             local_key[0], local_key[1], timestamp, similarity, decision
@@ -249,6 +258,8 @@ class GlobalIdentityManager:
         second_similarity: Optional[float],
         margin: Optional[float],
         decision: str,
+        face_similarity: Optional[float] = None,
+        face_available: bool = False,
     ) -> IdentityAssignment:
         diagnostic = self._diagnostic(
             local_key,
@@ -257,7 +268,7 @@ class GlobalIdentityManager:
             second_similarity,
             margin,
             decision,
-            "awaiting more evidence" if decision == "MATCH_DEFERRED" else "match was not safe",
+            "awaiting more evidence" if decision == "MATCH_DEFERRED" else "match was not safe", face_similarity, face_available,
         )
         return IdentityAssignment(None, decision, best_similarity, diagnostic)
 
@@ -270,6 +281,8 @@ class GlobalIdentityManager:
         margin: Optional[float],
         decision: str,
         reason: str,
+        face_similarity: Optional[float] = None,
+        face_available: bool = False,
     ) -> MatchDiagnostic:
         diagnostic = MatchDiagnostic(
             camera_id=local_key[0],
@@ -281,10 +294,12 @@ class GlobalIdentityManager:
             threshold=self.match_threshold,
             decision=decision,
             reason=reason,
+            face_similarity=face_similarity,
+            face_available=face_available,
         )
         self._diagnostics.append(diagnostic)
         LOGGER.info(
-            "identity_decision=%s camera=%s local_track=%s candidate=%s best=%s second=%s margin=%s threshold=%.3f reason=%s",
+            "identity_decision=%s camera=%s local_track=%s candidate=%s best=%s second=%s margin=%s threshold=%.3f face_available=%s face_similarity=%s reason=%s",
             decision,
             diagnostic.camera_id,
             diagnostic.local_track_id,
@@ -293,6 +308,8 @@ class GlobalIdentityManager:
             diagnostic.second_similarity,
             diagnostic.margin,
             diagnostic.threshold,
+            diagnostic.face_available,
+            diagnostic.face_similarity,
             diagnostic.reason,
         )
         return diagnostic
@@ -309,6 +326,11 @@ class GlobalIdentityManager:
             return None, None
         candidates = [(identity.global_id, float(np.dot(feature, identity.face_embedding))) for identity in self.identities.values() if identity.face_embedding is not None]
         return max(candidates, key=lambda item: item[1]) if candidates else (None, None)
+
+    def _face_similarity(self, global_id: Optional[int], feature: Optional[np.ndarray]) -> Optional[float]:
+        if global_id is None or feature is None or self.identities[global_id].face_embedding is None:
+            return None
+        return float(np.dot(feature, self.identities[global_id].face_embedding))
 
     def _conflicts_with_active_track(self, global_id: int, local_key: tuple[str, int]) -> bool:
         if self.allow_simultaneous_cross_camera:

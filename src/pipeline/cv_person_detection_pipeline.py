@@ -252,46 +252,73 @@ class CVPersonDetectionPipeline:
         self._writers.clear()
 
     def _compose_dashboard(self, frames: dict) -> np.ndarray:
-        """Make one simple local UI: live feeds on the left and useful stats on the right."""
+        """Make a compact, aspect-preserving local monitoring board."""
         screen_width, screen_height = self._screen_size()
-        # Leave room for the operating-system taskbar/window chrome.
         max_width = max(640, int(screen_width * 0.90))
         max_height = max(480, int(screen_height * 0.78))
         sidebar_width = min(360, max(250, max_width // 4))
         camera_columns = 2 if len(frames) > 1 else 1
         camera_rows = (len(frames) + camera_columns - 1) // camera_columns
-        tile_width = max(320, (max_width - sidebar_width) // camera_columns)
-        tile_height = max(180, max_height // camera_rows)
+        feed_width = max_width - sidebar_width
+        tile_width = feed_width // camera_columns
+        tile_height = max_height // camera_rows
         tiles = []
         for camera_id, frame in frames.items():
-            tile = cv2.resize(frame, (tile_width, tile_height))
-            cv2.putText(tile, camera_id, (12, 30), cv2.FONT_HERSHEY_SIMPLEX, 0.8, (0, 255, 255), 2)
+            tile = self._fit_frame(frame, tile_width, tile_height)
+            cv2.rectangle(tile, (0, 0), (tile_width, 34), (30, 30, 38), -1)
+            cv2.putText(tile, camera_id, (14, 23), cv2.FONT_HERSHEY_SIMPLEX, 0.65, (230, 230, 230), 2, cv2.LINE_AA)
             tiles.append(tile)
-        rows = [np.hstack(tiles[index:index + 2]) if len(tiles[index:index + 2]) == 2
+        rows = [np.hstack(tiles[index:index + camera_columns]) if len(tiles[index:index + camera_columns]) == camera_columns
                 else np.hstack((tiles[index], np.zeros_like(tiles[index])))
                 for index in range(0, len(tiles), 2)]
         feed_panel = np.vstack(rows)
-        sidebar = np.zeros((feed_panel.shape[0], 360, 3), dtype=np.uint8)
+        sidebar = np.full((feed_panel.shape[0], sidebar_width, 3), (26, 26, 32), dtype=np.uint8)
         cameras = self.latest_state["cameras"]
         total_tracks = sum(camera.get("active_tracks", 0) for camera in cameras.values())
         global_ids = {gid for camera in cameras.values() for gid in camera.get("global_ids", [])}
-        lines = [
-            ("LIVE STATISTICS", (0, 220, 255)),
-            (f"People tracked: {total_tracks}", (255, 255, 255)),
-            (f"Global IDs: {len(global_ids)}", (255, 255, 255)),
-            ("", (255, 255, 255)),
-            ("CAMERAS", (0, 220, 255)),
-        ]
-        lines.extend((f"{name}: {details.get('status', 'waiting')}", (100, 255, 100)) for name, details in cameras.items())
-        lines.append(("", (255, 255, 255)))
-        lines.append(("ZONES", (0, 220, 255)))
-        lines.extend((f"{zone}: {details['occupancy']} | {details.get('crowd_level') or 'N/A'}", (255, 255, 255)) for zone, details in self.latest_state["zones"].items())
-        lines.append(("Press Q or Esc to stop", (180, 180, 180)))
-        y = 35
-        for text, color in lines:
-            cv2.putText(sidebar, text, (15, y), cv2.FONT_HERSHEY_SIMPLEX, 0.55, color, 1, cv2.LINE_AA)
-            y += 30
+        self._panel_title(sidebar, "LIVE MONITOR", 30)
+        self._metric_card(sidebar, "People tracked", str(total_tracks), 55)
+        self._metric_card(sidebar, "Active Global IDs", str(len(global_ids)), 135)
+        y = 245
+        self._panel_title(sidebar, "CAMERA HEALTH", y)
+        y += 28
+        for name, details in cameras.items():
+            status = details.get("status", "waiting")
+            color = (110, 210, 110) if status == "active" else (80, 160, 240)
+            cv2.putText(sidebar, f"{name}: {status}", (16, y), cv2.FONT_HERSHEY_SIMPLEX, 0.48, color, 1, cv2.LINE_AA)
+            y += 25
+        y += 14
+        self._panel_title(sidebar, "ZONES", y)
+        y += 28
+        if not self.latest_state["zones"]:
+            cv2.putText(sidebar, "No zones configured", (16, y), cv2.FONT_HERSHEY_SIMPLEX, 0.48, (180, 180, 180), 1, cv2.LINE_AA)
+        for zone, details in self.latest_state["zones"].items():
+            text = f"{zone}: {details['occupancy']} | {details.get('crowd_level') or 'N/A'}"
+            cv2.putText(sidebar, text, (16, y), cv2.FONT_HERSHEY_SIMPLEX, 0.48, (230, 230, 230), 1, cv2.LINE_AA)
+            y += 25
+        cv2.putText(sidebar, "Q / Esc: stop", (16, sidebar.shape[0] - 18), cv2.FONT_HERSHEY_SIMPLEX, 0.48, (170, 170, 170), 1, cv2.LINE_AA)
         return np.hstack((feed_panel, sidebar))
+
+    @staticmethod
+    def _fit_frame(frame: np.ndarray, width: int, height: int) -> np.ndarray:
+        """Fit a frame inside a tile without stretching people or camera images."""
+        canvas = np.full((height, width, 3), (15, 15, 18), dtype=np.uint8)
+        scale = min(width / frame.shape[1], height / frame.shape[0])
+        resized = cv2.resize(frame, (max(1, int(frame.shape[1] * scale)), max(1, int(frame.shape[0] * scale))))
+        top = (height - resized.shape[0]) // 2
+        left = (width - resized.shape[1]) // 2
+        canvas[top:top + resized.shape[0], left:left + resized.shape[1]] = resized
+        return canvas
+
+    @staticmethod
+    def _panel_title(panel: np.ndarray, title: str, y: int) -> None:
+        cv2.putText(panel, title, (16, y), cv2.FONT_HERSHEY_SIMPLEX, 0.62, (0, 205, 255), 2, cv2.LINE_AA)
+
+    @staticmethod
+    def _metric_card(panel: np.ndarray, label: str, value: str, top: int) -> None:
+        cv2.rectangle(panel, (12, top), (panel.shape[1] - 12, top + 65), (45, 45, 54), -1)
+        cv2.putText(panel, label, (22, top + 22), cv2.FONT_HERSHEY_SIMPLEX, 0.45, (205, 205, 205), 1, cv2.LINE_AA)
+        cv2.putText(panel, value, (22, top + 52), cv2.FONT_HERSHEY_SIMPLEX, 0.85, (255, 255, 255), 2, cv2.LINE_AA)
 
     @staticmethod
     def _screen_size() -> tuple[int, int]:

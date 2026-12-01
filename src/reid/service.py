@@ -1,6 +1,6 @@
 """Coordinate crops, embeddings, aggregation, and global identity assignment."""
 
-from typing import Sequence
+from typing import Optional, Sequence
 
 import numpy as np
 
@@ -23,6 +23,7 @@ class ReIDService:
         min_crop_height: int = 32,
         min_track_embeddings: int = 3,
         new_identity_min_embeddings: int = 5,
+        known_identity_min_embeddings: Optional[int] = None,
         face_embedder=None,
     ):
         if min_track_embeddings < 1 or new_identity_min_embeddings < min_track_embeddings:
@@ -34,6 +35,8 @@ class ReIDService:
         self.min_crop_height = int(min_crop_height)
         self.min_track_embeddings = int(min_track_embeddings)
         self.new_identity_min_embeddings = int(new_identity_min_embeddings)
+        required_known = new_identity_min_embeddings if known_identity_min_embeddings is None else known_identity_min_embeddings
+        self.known_identity_min_embeddings = max(int(required_known), self.min_track_embeddings)
         self.face_embedder = face_embedder
 
     def identify(
@@ -72,7 +75,7 @@ class ReIDService:
                 embedding,
             )
             observation_count = self.aggregator.count(camera_id, track.track_id)
-            if observation_count < self.min_track_embeddings:
+            if observation_count < self.known_identity_min_embeddings:
                 continue
             assignment = self.identity_manager.assign(
                 camera_id,

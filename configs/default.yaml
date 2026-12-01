@@ -58,11 +58,13 @@ reid:
   min_track_embeddings: 3
   # Wait for extra evidence before creating a new identity when a gallery exists.
   new_identity_min_embeddings: 5
+  # Also wait for a stable track before matching it to an existing Global ID.
+  known_identity_min_embeddings: 5
   min_crop_width: 41
   min_crop_height: 50
-  # Cosine matching: uncertain or close competing matches remain unassigned.
-  match_threshold: 0.70
-  ambiguity_margin: 0.03
+  # Conservative body matching: weak or close candidates remain unassigned.
+  match_threshold: 0.85
+  ambiguity_margin: 0.08
   allow_simultaneous_cross_camera: false
   active_track_timeout_seconds: 2.0
   gallery_history_size: 100
