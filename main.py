@@ -93,6 +93,7 @@ def build_pipeline(config: dict, project_root: Path) -> CVPersonDetectionPipelin
     zones_config = config.get("zones", [])
     crowd_config = config.get("crowd", {})
     topology_config = config.get("camera_topology", {})
+    vlm_config = config.get("vlm", {})
 
     source = create_multicamera_source(input_config, project_root)
     tracker_name = tracking_config.get("name", "bytetrack").lower()
@@ -141,6 +142,11 @@ def build_pipeline(config: dict, project_root: Path) -> CVPersonDetectionPipelin
             ) if reid_config.get("persistence_enabled", True) else None,
             transition_validator=topology,
             face_match_threshold=reid_config.get("face_match_threshold", 0.45),
+            strong_match_threshold=reid_config.get("strong_match_threshold", 0.93),
+            confirmation_observations=reid_config.get("confirmation_observations", 3),
+            contradiction_threshold=reid_config.get("contradiction_threshold", 0.65),
+            correction_observations=reid_config.get("correction_observations", 3),
+            gallery_update_threshold=reid_config.get("gallery_update_threshold", 0.90),
         )
         face_embedder = None
         face_config = reid_config.get("face", {})
@@ -179,6 +185,7 @@ def build_pipeline(config: dict, project_root: Path) -> CVPersonDetectionPipelin
         reid_service=reid_service,
         zone_manager=zone_manager,
         crowd_analyzer=crowd_analyzer,
+        vlm_config=vlm_config,
     )
 
 

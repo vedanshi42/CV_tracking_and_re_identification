@@ -1,0 +1,5 @@
+# Illustrative only: replace with surveyed correspondences for a real camera.
+cameras:
+  - camera_id: camera_1
+    image_points: [[100, 400], [500, 400], [600, 700], [50, 700]]
+    ground_points: [[0, 0], [4, 0], [4, 6], [0, 6]]

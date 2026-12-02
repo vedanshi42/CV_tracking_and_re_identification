@@ -221,3 +221,31 @@ Further details are in [architecture](docs/architecture.md),
 [identity matching](docs/identity_matching.md), [database](docs/database.md),
 [camera configuration](docs/camera_configuration.md), and
 [limitations](docs/limitations.md).
+
+## Phase 2 offline tools
+
+These tools are independent of `main.py`; they do not alter live detection,
+tracking, Re-ID, or the monitoring board.
+
+```powershell
+# Evaluate a labelled CSV. See scripts/evaluate.py for supported columns.
+.\.venv\Scripts\python.exe scripts\evaluate.py data\samples\labelled_results.csv
+
+# IoU and homography are tested educational modules. Illustrative calibration
+# points are in configs/calibration_example.yaml and are not real calibration.
+
+# Optional VLM text search. It requires caller-created person snapshots and a
+# JSON manifest containing snapshot_path, camera_id, timestamp, local_track_id,
+# and optional global_id. Install open_clip_torch separately, then explicitly
+# allow its model download/cache step.
+.\.venv\Scripts\python.exe scripts\vlm_index.py data\samples\snapshots.json --allow-model-download
+.\.venv\Scripts\python.exe scripts\vlm_search.py "person wearing a blue shirt" --allow-model-download
+```
+
+The VLM is offline search only: it is never loaded by normal application
+startup, does not run on live frames, and text similarity is not identity proof.
+
+When the OpenCV monitoring board is open, press `/`, type a text query, and
+press `Enter`. The top result from the same offline index appears in the side
+panel. If no index/model is configured, the board shows a setup message instead
+of interrupting the live camera pipeline.

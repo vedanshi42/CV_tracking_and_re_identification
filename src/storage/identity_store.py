@@ -69,6 +69,21 @@ class SQLiteIdentityStore:
                 decision TEXT NOT NULL,
                 FOREIGN KEY (global_id) REFERENCES identities(global_id)
             );
+            CREATE TABLE IF NOT EXISTS assignment_events (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                camera_id TEXT NOT NULL,
+                local_track_id INTEGER NOT NULL,
+                global_id INTEGER NOT NULL,
+                observed_at REAL NOT NULL,
+                decision TEXT NOT NULL,
+                lifecycle TEXT NOT NULL,
+                gallery_updated INTEGER NOT NULL,
+                support_count INTEGER NOT NULL,
+                contradiction_count INTEGER NOT NULL,
+                body_similarity REAL,
+                face_similarity REAL,
+                FOREIGN KEY (global_id) REFERENCES identities(global_id)
+            );
             """
         )
         self.connection.commit()
@@ -156,6 +171,19 @@ class SQLiteIdentityStore:
         )
         self.connection.commit()
 
+    def save_assignment_event(self, camera_id: str, local_track_id: int, global_id: int, timestamp: float, diagnostic) -> None:
+        self.connection.execute(
+            """INSERT INTO assignment_events (
+                camera_id, local_track_id, global_id, observed_at, decision, lifecycle,
+                gallery_updated, support_count, contradiction_count, body_similarity, face_similarity
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (camera_id, local_track_id, global_id, timestamp, diagnostic.decision,
+             diagnostic.assignment_lifecycle, int(diagnostic.gallery_updated),
+             diagnostic.support_count, diagnostic.contradiction_count,
+             diagnostic.best_similarity, diagnostic.face_similarity),
+        )
+        self.connection.commit()
+
     def load_face_embeddings(self) -> dict[int, dict]:
         rows = self.connection.execute("SELECT * FROM face_embeddings").fetchall()
         return {
@@ -179,7 +207,7 @@ class SQLiteIdentityStore:
 
     def reset(self) -> None:
         self.connection.executescript(
-            "DELETE FROM face_observations; DELETE FROM face_embeddings; DELETE FROM observations; DELETE FROM associations; DELETE FROM identities;"
+            "DELETE FROM assignment_events; DELETE FROM face_observations; DELETE FROM face_embeddings; DELETE FROM observations; DELETE FROM associations; DELETE FROM identities;"
         )
         self.connection.commit()
 

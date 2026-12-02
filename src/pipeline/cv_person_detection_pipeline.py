@@ -15,6 +15,7 @@ from src.input.multi_camera_source import MultiCameraSource
 from src.tracking.tracker import PersonTracker
 from src.utils.metrics import FPSMeter
 from src.visualization.annotator import FrameAnnotator
+from src.vlm import VLMQueryController
 
 
 class CVPersonDetectionPipeline:
@@ -36,6 +37,7 @@ class CVPersonDetectionPipeline:
         reid_service=None,
         zone_manager=None,
         crowd_analyzer=None,
+        vlm_config: Optional[dict] = None,
     ):
         if save_output and not output_path:
             raise ValueError("output_path is required when save_output is enabled")
@@ -58,6 +60,11 @@ class CVPersonDetectionPipeline:
         self.reid_service = reid_service
         self.zone_manager = zone_manager
         self.crowd_analyzer = crowd_analyzer
+        vlm_config = vlm_config or {}
+        self._vlm = VLMQueryController(vlm_config.get("index_path", "data/vlm_snapshot_index.json"), vlm_config.get("allow_model_download", False))
+        self._vlm_query = ""
+        self._vlm_input_active = False
+        self._vlm_message = "Press / to search indexed snapshots"
         self._trackers = {}
         self._fps_meters = {}
         self._writers = {}
@@ -157,7 +164,7 @@ class CVPersonDetectionPipeline:
                                 self._dashboard_window_ready = True
                             cv2.imshow("CV Person Tracking Dashboard", board)
                         key = cv2.waitKey(1) & 0xFF
-                        stop_requested = key in (ord("q"), 27)
+                        stop_requested = self._handle_key(key)
         finally:
             self._release_writers()
             if self.reid_service is not None:
@@ -296,8 +303,35 @@ class CVPersonDetectionPipeline:
             text = f"{zone}: {details['occupancy']} | {details.get('crowd_level') or 'N/A'}"
             cv2.putText(sidebar, text, (16, y), cv2.FONT_HERSHEY_SIMPLEX, 0.48, (230, 230, 230), 1, cv2.LINE_AA)
             y += 25
-        cv2.putText(sidebar, "Q / Esc: stop", (16, sidebar.shape[0] - 18), cv2.FONT_HERSHEY_SIMPLEX, 0.48, (170, 170, 170), 1, cv2.LINE_AA)
+        self._panel_title(sidebar, "VLM TEXT SEARCH", max(y + 35, sidebar.shape[0] - 105))
+        query_line = f"> {self._vlm_query}" if self._vlm_input_active else self._vlm_message
+        cv2.putText(sidebar, query_line[:42], (16, sidebar.shape[0] - 55), cv2.FONT_HERSHEY_SIMPLEX, 0.42, (230, 230, 230), 1, cv2.LINE_AA)
+        cv2.putText(sidebar, "/ search | Q/Esc stop", (16, sidebar.shape[0] - 18), cv2.FONT_HERSHEY_SIMPLEX, 0.42, (170, 170, 170), 1, cv2.LINE_AA)
         return np.hstack((feed_panel, sidebar))
+
+    def _handle_key(self, key: int) -> bool:
+        if self._vlm_input_active:
+            if key in (13, 10):
+                results, error = self._vlm.query(self._vlm_query)
+                if error:
+                    self._vlm_message = error
+                elif results:
+                    best = results[0]
+                    self._vlm_message = f"{best.get('camera_id')} L:{best.get('local_track_id')} G:{best.get('global_id')} {best['similarity']:.2f}"
+                else:
+                    self._vlm_message = "No indexed snapshots matched."
+                self._vlm_input_active, self._vlm_query = False, ""
+            elif key in (8, 127):
+                self._vlm_query = self._vlm_query[:-1]
+            elif key == 27:
+                self._vlm_input_active, self._vlm_query = False, ""
+            elif 32 <= key <= 126:
+                self._vlm_query += chr(key)
+            return False
+        if key == ord("/"):
+            self._vlm_input_active, self._vlm_query = True, ""
+            return False
+        return key in (ord("q"), 27)
 
     @staticmethod
     def _fit_frame(frame: np.ndarray, width: int, height: int) -> np.ndarray:

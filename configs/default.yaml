@@ -13,9 +13,9 @@ input:
     # - id: entrance_file
     #   source_type: video_file
     #   video_path: data/videos/entrance.mp4
-    - id: phone_camera
-      source_type: stream
-      stream_url: "http://172.23.0.69:5000/video"
+    # - id: phone_camera
+    #   source_type: stream
+    #   stream_url: "http://172.23.0.69:5000/video"
 
   # OpenCV chooses an appropriate backend by default. Set a numeric OpenCV
   # backend id per source or here for all sources when needed.
@@ -71,6 +71,13 @@ reid:
   persistence_enabled: true
   database_path: data/identity_gallery.db
   face_match_threshold: 0.45
+  # Assignment lifecycle: provisional matches require repeated support before
+  # they update the gallery; corrections require repeated strong alternatives.
+  strong_match_threshold: 0.93
+  confirmation_observations: 3
+  contradiction_threshold: 0.65
+  correction_observations: 3
+  gallery_update_threshold: 0.90
   face:
     enabled: true
     detector_model: models/face_detection_yunet_2023mar.onnx
@@ -112,3 +119,9 @@ processing:
   output_path: outputs/videos/tracked_output.mp4
   fallback_fps: 30
   codec: mp4v
+
+vlm:
+  # Press / in the OpenCV board, type a query, then press Enter.
+  # This never loads a VLM during normal camera startup.
+  index_path: data/vlm_snapshot_index.json
+  allow_model_download: true

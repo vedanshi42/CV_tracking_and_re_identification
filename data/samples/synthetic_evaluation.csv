@@ -1,0 +1,5 @@
+# SYNTHETIC EXAMPLE ONLY: values are not measured from cameras.
+query_id,candidate_id,ground_truth_id,score,global_id,decision,predicted_count,actual_count
+q1,G1,G1,0.95,G1,MATCH,2,2
+q1,G2,G1,0.20,G2,MATCH,2,2
+q2,G2,G2,0.91,G2,MATCH,3,2
