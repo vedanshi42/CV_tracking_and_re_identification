@@ -317,7 +317,8 @@ class CVPersonDetectionPipeline:
                     self._vlm_message = error
                 elif results:
                     best = results[0]
-                    self._vlm_message = f"{best.get('camera_id')} L:{best.get('local_track_id')} G:{best.get('global_id')} {best['similarity']:.2f}"
+                    global_id = best.get("predicted_global_id", best.get("global_id"))
+                    self._vlm_message = f"{best.get('camera_id')} L:{best.get('local_track_id')} G:{global_id} {best['similarity']:.2f}"
                 else:
                     self._vlm_message = "No indexed snapshots matched."
                 self._vlm_input_active, self._vlm_query = False, ""

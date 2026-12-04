@@ -18,7 +18,7 @@ python -m pip install --upgrade pip
 python -m pip install -r requirements.txt
 ```
 
-The first run downloads the configured model weights (default `yolo11n.pt`) if they are not already cached. A working PyTorch installation is required by Ultralytics.
+The first run downloads the configured model weights (default `yolo11s.pt`) if they are not already cached. A working PyTorch installation is required by Ultralytics.
 
 ## Configure and run
 
@@ -71,11 +71,11 @@ If a specific backend is needed, set `backend` to its numeric OpenCV backend ID 
 
 ### Multiple feeds
 
-Add more named entries under `input.sources`, for example a webcam and network stream together. `MultiCameraSource.read()` returns one `FramePacket` per feed per cycle. The packet includes the source ID, BGR frame, source metadata, per-feed sequence number, and monotonic capture timestamp. The current reader reads feeds in configuration order; it does not synchronize them or acquire them concurrently.
+Add more named entries under `input.sources`, for example a webcam and network stream together. `MultiCameraSource.read()` returns one `FramePacket` per feed per cycle. The packet includes the source ID, BGR frame, source metadata, per-feed sequence number, and monotonic capture timestamp. Live sources use independent latest-frame readers by default. They are not hardware-synchronized; set `input.concurrent_live_sources: false` to read feeds sequentially in configuration order.
 
 ### Detection, tracking, and output options
 
-- `detection.model`: Ultralytics model path or name. `yolo11n.pt` is a small pretrained model suitable for a baseline.
+- `detection.model`: Ultralytics model path or name. `yolo11s.pt` is a small pretrained model suitable for a baseline.
 - `detection.confidence_threshold`: minimum score passed to ByteTrack. It is set to `0.1` so ByteTrack can use lower-confidence detections in its second association stage.
 - `detection.person_class_id`: class index for person, `0` in COCO models.
 - `detection.device`: `null` for automatic selection, `cpu`, or a device such as `0` for the first CUDA GPU.
@@ -228,15 +228,17 @@ These tools are independent of `main.py`; they do not alter live detection,
 tracking, Re-ID, or the monitoring board.
 
 ```powershell
-# Evaluate a labelled CSV. See scripts/evaluate.py for supported columns.
-.\.venv\Scripts\python.exe scripts\evaluate.py data\samples\labelled_results.csv
+# Evaluate manually labelled person crops. The evaluator uses a temporary
+# SQLite gallery under outputs/evaluation and never reads or changes the live
+# data/identity_gallery.db.
+.\.venv\Scripts\python.exe scripts\evaluate_reid.py
 
 # IoU and homography are tested educational modules. Illustrative calibration
 # points are in configs/calibration_example.yaml and are not real calibration.
 
 # Optional VLM text search. It requires caller-created person snapshots and a
 # JSON manifest containing snapshot_path, camera_id, timestamp, local_track_id,
-# and optional global_id. Install open_clip_torch separately, then explicitly
+# and optional predicted_global_id. Install open_clip_torch separately, then explicitly
 # allow its model download/cache step.
 .\.venv\Scripts\python.exe scripts\vlm_index.py data\samples\snapshots.json --allow-model-download
 .\.venv\Scripts\python.exe scripts\vlm_search.py "person wearing a blue shirt" --allow-model-download

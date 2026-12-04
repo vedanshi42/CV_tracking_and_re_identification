@@ -37,6 +37,8 @@ class Phase2Tests(unittest.TestCase):
             index.add({"snapshot_path": "b.jpg", "camera_id": "b", "timestamp": 2, "local_track_id": 2, "global_id": None}, [0, 1])
             index.add({"snapshot_path": "a.jpg", "camera_id": "a", "timestamp": 3, "local_track_id": 1, "global_id": 1}, [1, 0])
             self.assertEqual(len(index.records), 2)
+            self.assertTrue(index.contains("a.jpg"))
+            self.assertFalse(index.contains("missing.jpg"))
             self.assertEqual(index.search([1, 0])[0]["snapshot_path"], "a.jpg")
             self.assertEqual(cosine_rank([0, 1], index.records)[0]["snapshot_path"], "b.jpg")
         finally:

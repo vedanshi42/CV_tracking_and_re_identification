@@ -34,6 +34,9 @@ class SnapshotIndex:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.path.write_text(json.dumps(self.records, indent=2), encoding="utf-8")
 
+    def contains(self, snapshot_path):
+        return any(record.get("snapshot_path") == str(snapshot_path) for record in self.records)
+
     def search(self, text_embedding, limit=10):
         return cosine_rank(text_embedding, self.records, limit)
 
