@@ -5,6 +5,8 @@ __pycache__/
 models/*.pth
 models/*.pth.tar
 data/*.db
+data/vlm_crops/
+data/vlm_snapshot_index.json*
 
 outputs/videos/*
 !outputs/videos/.gitkeep

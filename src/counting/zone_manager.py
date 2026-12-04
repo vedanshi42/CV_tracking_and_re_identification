@@ -30,14 +30,18 @@ class ZoneOccupancy:
     area_square_meters: float | None
     entered_track_ids: tuple[int, ...] = ()
     exited_track_ids: tuple[int, ...] = ()
+    cumulative_entries: int = 0
+    cumulative_exits: int = 0
 
 
 class ZoneManager:
-    """Calculate current occupancy from the foot-points of visible tracks."""
+    """Calculate current occupancy and cumulative footfall from tracked foot-points."""
 
     def __init__(self, zones: Sequence[Zone]):
         self.zones = tuple(zones)
         self._previous_local_ids: dict[str, set[int]] = {}
+        self._cumulative_entries: dict[str, int] = {}
+        self._cumulative_exits: dict[str, int] = {}
         seen = set()
         for zone in self.zones:
             if zone.zone_id in seen:
@@ -84,7 +88,13 @@ class ZoneManager:
                     if global_id is not None:
                         assigned_global_ids.add(global_id)
             previous = self._previous_local_ids.get(zone.zone_id, set())
+            entered = tuple(sorted(local_ids - previous))
+            exited = tuple(sorted(previous - local_ids))
             self._previous_local_ids[zone.zone_id] = set(local_ids)
+            total_entries = self._cumulative_entries.get(zone.zone_id, 0) + len(entered)
+            total_exits = self._cumulative_exits.get(zone.zone_id, 0) + len(exited)
+            self._cumulative_entries[zone.zone_id] = total_entries
+            self._cumulative_exits[zone.zone_id] = total_exits
             reports.append(
                 ZoneOccupancy(
                     zone_id=zone.zone_id,
@@ -95,8 +105,10 @@ class ZoneManager:
                     occupancy=len(local_ids),
                     capacity=zone.capacity,
                     area_square_meters=zone.area_square_meters,
-                    entered_track_ids=tuple(sorted(local_ids - previous)),
-                    exited_track_ids=tuple(sorted(previous - local_ids)),
+                    entered_track_ids=entered,
+                    exited_track_ids=exited,
+                    cumulative_entries=total_entries,
+                    cumulative_exits=total_exits,
                 )
             )
         return reports

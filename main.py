@@ -79,12 +79,36 @@ def create_multicamera_source(input_config: dict, project_root: Path):
                 source_config["source"] = resolved_path
         sources[source_id] = create_video_source(source_config)
     if input_config.get("concurrent_live_sources", False):
-        return ConcurrentMultiCameraSource(sources, input_config.get("live_buffer_size", 2))
+        return ConcurrentMultiCameraSource(
+            sources,
+            buffer_size=input_config.get("live_buffer_size", 2),
+            stale_timeout_seconds=input_config.get("stale_timeout_seconds", 5.0),
+        )
     return MultiCameraSource(sources)
+
+
+def validate_config(config: dict) -> None:
+    """Validate key numeric configuration ranges before initializing models."""
+    if not isinstance(config, dict):
+        raise ValueError("Top-level YAML configuration must be a mapping")
+    detection = config.get("detection", {})
+    conf = detection.get("confidence_threshold", 0.35)
+    if not 0.0 <= float(conf) <= 1.0:
+        raise ValueError("detection.confidence_threshold must be between 0.0 and 1.0")
+    reid = config.get("reid", {})
+    if reid.get("enabled", False):
+        alpha = float(reid.get("gallery_ema_alpha", 0.20))
+        if not 0.0 < alpha <= 1.0:
+            raise ValueError("reid.gallery_ema_alpha must be in (0, 1]")
+    vlm = config.get("vlm", {})
+    sim_thresh = float(vlm.get("similarity_threshold", 0.20))
+    if not -1.0 <= sim_thresh <= 1.0:
+        raise ValueError("vlm.similarity_threshold must be between -1.0 and 1.0")
 
 
 def build_pipeline(config: dict, project_root: Path) -> CVPersonDetectionPipeline:
     """Create pipeline components from the loaded YAML configuration."""
+    validate_config(config)
     input_config = config.get("input", {})
     detection_config = config.get("detection", {})
     tracking_config = config.get("tracking", {})
@@ -93,14 +117,21 @@ def build_pipeline(config: dict, project_root: Path) -> CVPersonDetectionPipelin
     zones_config = config.get("zones", [])
     crowd_config = config.get("crowd", {})
     topology_config = config.get("camera_topology", {})
-    vlm_config = config.get("vlm", {})
+    vlm_config = dict(config.get("vlm", {}) or {})
+    for path_key, default_rel in (
+        ("index_path", "data/vlm_snapshot_index.json"),
+        ("crops_dir", "data/vlm_crops"),
+    ):
+        raw_val = vlm_config.get(path_key, default_rel)
+        if raw_val and not Path(raw_val).is_absolute():
+            vlm_config[path_key] = str(project_root / raw_val)
 
     source = create_multicamera_source(input_config, project_root)
     tracker_name = tracking_config.get("name", "bytetrack").lower()
     if tracker_name != "bytetrack":
         raise ValueError(f"Unsupported tracker {tracker_name!r}; this baseline supports 'bytetrack'")
     detector = PersonDetector(
-        model_path=detection_config.get("model", "yolo11n.pt"),
+        model_path=detection_config.get("model", "yolo11s.pt"),
         confidence_threshold=detection_config.get("confidence_threshold", 0.35),
         person_class_id=detection_config.get("person_class_id", 0),
         device=detection_config.get("device"),
@@ -147,6 +178,7 @@ def build_pipeline(config: dict, project_root: Path) -> CVPersonDetectionPipelin
             contradiction_threshold=reid_config.get("contradiction_threshold", 0.65),
             correction_observations=reid_config.get("correction_observations", 3),
             gallery_update_threshold=reid_config.get("gallery_update_threshold", 0.90),
+            gallery_ema_alpha=reid_config.get("gallery_ema_alpha", 0.20),
         )
         face_embedder = None
         face_config = reid_config.get("face", {})

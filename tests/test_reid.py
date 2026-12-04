@@ -264,6 +264,37 @@ class ReIDTests(unittest.TestCase):
             if database_path.exists():
                 database_path.unlink()
 
+    def test_provisional_match_is_not_exposed_by_global_id_for(self):
+        manager = GlobalIdentityManager(match_threshold=0.8, strong_match_threshold=0.95, allow_simultaneous_cross_camera=True)
+        manager.assign("cam_a", 1, np.array([1.0, 0.0]), timestamp=1.0)
+        provisional = manager.assign("cam_b", 2, np.array([0.85, 0.53]), timestamp=2.0)
+        self.assertEqual(provisional.lifecycle, "provisional")
+        self.assertIsNone(provisional.global_id)
+        self.assertIsNone(manager.global_id_for("cam_b", 2))
+
+    def test_face_match_respects_topology_and_logs_conflict_face_similarity(self):
+        from src.geometry import CameraTopology
+
+        topology = CameraTopology([
+            {"from_camera": "cam_a", "to_camera": "cam_b", "min_seconds": 5.0, "max_seconds": 30.0}
+        ])
+        manager = GlobalIdentityManager(
+            match_threshold=0.9,
+            face_match_threshold=0.8,
+            allow_simultaneous_cross_camera=True,
+            transition_validator=topology,
+        )
+        manager.assign("cam_a", 1, np.array([1.0, 0.0]), face_embedding=np.array([1.0, 0.0]), timestamp=10.0)
+        blocked = manager.assign("cam_b", 1, np.array([0.0, 1.0]), face_embedding=np.array([1.0, 0.0]), timestamp=11.0)
+        self.assertEqual(blocked.status, "TOPOLOGY_CONFLICT")
+        self.assertIsNone(blocked.global_id)
+
+        manager.assign("cam_c", 1, np.array([0.0, 1.0]), face_embedding=np.array([0.0, 1.0]), timestamp=12.0)
+        conflict = manager.assign("cam_d", 1, np.array([1.0, 0.0]), face_embedding=np.array([0.0, 1.0]), timestamp=20.0)
+        self.assertEqual(conflict.status, "FACE_BODY_CONFLICT")
+        self.assertTrue(conflict.diagnostic.face_available)
+        self.assertIsNotNone(conflict.diagnostic.face_similarity)
+
 
 if __name__ == "__main__":
     unittest.main()

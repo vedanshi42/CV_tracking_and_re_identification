@@ -62,6 +62,20 @@ class AnalyticsTests(unittest.TestCase):
         self.assertFalse(topology.validate("entrance", "lobby", 20).allowed)
         self.assertTrue(topology.validate("lobby", "parking", 1).allowed)
 
+    def test_zone_tracks_cumulative_entries_and_exits_separately_from_occupancy(self):
+        t1 = TrackedObject((10, 10, 30, 90), 1, 0.9)
+        t2 = TrackedObject((40, 10, 60, 90), 2, 0.9)
+        r1 = self.zone_manager.update("camera_a", [t1], {})[0]
+        r2 = self.zone_manager.update("camera_a", [t1, t2], {})[0]
+        r3 = self.zone_manager.update("camera_a", [t2], {})[0]
+
+        self.assertEqual(r1.occupancy, 1)
+        self.assertEqual((r1.cumulative_entries, r1.cumulative_exits), (1, 0))
+        self.assertEqual(r2.occupancy, 2)
+        self.assertEqual((r2.cumulative_entries, r2.cumulative_exits), (2, 0))
+        self.assertEqual(r3.occupancy, 1)
+        self.assertEqual((r3.cumulative_entries, r3.cumulative_exits), (2, 1))
+
 
 if __name__ == "__main__":
     unittest.main()

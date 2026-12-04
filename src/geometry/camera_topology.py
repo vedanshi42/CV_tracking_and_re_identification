@@ -32,6 +32,8 @@ class CameraTopology:
         if limits is None:
             return TransitionDecision(True, "no topology constraint configured")
         minimum, maximum = limits
-        if minimum <= elapsed_seconds <= maximum:
+        # Allow tiny clock/thread skew up to 0.25s between concurrent live readers.
+        adjusted = 0.0 if -0.25 <= elapsed_seconds < 0.0 else elapsed_seconds
+        if minimum <= adjusted <= maximum:
             return TransitionDecision(True, "transition time is within configured range")
-        return TransitionDecision(False, f"transition requires {minimum:g}-{maximum:g} seconds")
+        return TransitionDecision(False, f"transition requires {minimum:g}-{maximum:g} seconds (got {elapsed_seconds:.2f}s)")

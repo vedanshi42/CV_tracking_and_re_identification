@@ -22,6 +22,7 @@ input:
   backend: null
   concurrent_live_sources: true
   live_buffer_size: 2
+  stale_timeout_seconds: 5.0
 
 detection:
   # yolo11s improves person-box quality over yolo11n at a moderate speed cost.
@@ -78,6 +79,7 @@ reid:
   contradiction_threshold: 0.65
   correction_observations: 3
   gallery_update_threshold: 0.90
+  gallery_ema_alpha: 0.20
   face:
     enabled: true
     detector_model: models/face_detection_yunet_2023mar.onnx
@@ -122,6 +124,26 @@ processing:
 
 vlm:
   # Press / in the OpenCV board, type a query, then press Enter.
-  # This never loads a VLM during normal camera startup.
-  index_path: data/vlm_snapshot_index.json
+  # Model loading is lazy and runs off the main camera loop.
+  # Set allow_model_download: true only after approving the ~600MB OpenCLIP download
+  # (if weights are not already cached locally).
+  auto_index: true
   allow_model_download: true
+  model_name: ViT-B-32
+  pretrained: laion2b_s34b_b79k
+  device: null
+  index_path: data/vlm_snapshot_index.json
+  crops_dir: data/vlm_crops
+  similarity_threshold: 0.20
+  group_by_global_id: true
+  sample_interval_frames: 15
+  min_interval_seconds: 1.0
+  force_refresh_seconds: 12.0
+  max_crops_per_track: 6
+  max_indexed_crops: 500
+  duplicate_similarity_threshold: 0.97
+  min_confidence: 0.50
+  min_crop_width: 48
+  min_crop_height: 80
+  min_blur_variance: 25.0
+  max_queue_size: 32

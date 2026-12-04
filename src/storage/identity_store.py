@@ -1,8 +1,9 @@
 """SQLite persistence for anonymous Global IDs and body embeddings."""
 
+from contextlib import contextmanager
 import sqlite3
 from pathlib import Path
-from typing import Iterable
+from threading import RLock
 
 import numpy as np
 
@@ -13,9 +14,17 @@ class SQLiteIdentityStore:
     def __init__(self, database_path: str):
         path = Path(database_path)
         path.parent.mkdir(parents=True, exist_ok=True)
-        self.connection = sqlite3.connect(path)
+        self._lock = RLock()
+        self.connection = sqlite3.connect(path, check_same_thread=False)
         self.connection.row_factory = sqlite3.Row
         self._create_schema()
+
+    @contextmanager
+    def transaction(self):
+        """Run multiple writes under one lock and one atomic SQLite commit."""
+        with self._lock:
+            yield
+            self.connection.commit()
 
     def _create_schema(self) -> None:
         self.connection.executescript(
@@ -88,32 +97,34 @@ class SQLiteIdentityStore:
         )
         self.connection.commit()
 
-    def save_identity(self, identity, created_at: float) -> None:
+    def save_identity(self, identity, created_at: float, commit: bool = True) -> None:
         embedding = np.asarray(identity.embedding, dtype=np.float32).reshape(-1)
-        self.connection.execute(
-            """
-            INSERT INTO identities (
-                global_id, created_at, last_seen_at, status, observation_count,
-                embedding, embedding_dimension
-            ) VALUES (?, ?, ?, ?, ?, ?, ?)
-            ON CONFLICT(global_id) DO UPDATE SET
-                last_seen_at=excluded.last_seen_at,
-                status=excluded.status,
-                observation_count=excluded.observation_count,
-                embedding=excluded.embedding,
-                embedding_dimension=excluded.embedding_dimension
-            """,
-            (
-                identity.global_id,
-                created_at,
-                identity.last_seen_timestamp,
-                "active",
-                len(identity.observations),
-                embedding.tobytes(),
-                embedding.size,
-            ),
-        )
-        self.connection.commit()
+        with self._lock:
+            self.connection.execute(
+                """
+                INSERT INTO identities (
+                    global_id, created_at, last_seen_at, status, observation_count,
+                    embedding, embedding_dimension
+                ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(global_id) DO UPDATE SET
+                    last_seen_at=excluded.last_seen_at,
+                    status=excluded.status,
+                    observation_count=excluded.observation_count,
+                    embedding=excluded.embedding,
+                    embedding_dimension=excluded.embedding_dimension
+                """,
+                (
+                    identity.global_id,
+                    created_at,
+                    identity.last_seen_timestamp,
+                    "active",
+                    len(identity.observations),
+                    embedding.tobytes(),
+                    embedding.size,
+                ),
+            )
+            if commit:
+                self.connection.commit()
 
     def save_association(
         self,
@@ -123,76 +134,111 @@ class SQLiteIdentityStore:
         timestamp: float,
         method: str,
         body_similarity: float | None,
+        commit: bool = True,
     ) -> None:
-        self.connection.execute(
-            """
-            INSERT INTO associations (
-                camera_id, local_track_id, global_id, associated_at, method, body_similarity
-            ) VALUES (?, ?, ?, ?, ?, ?)
-            ON CONFLICT(camera_id, local_track_id) DO UPDATE SET
-                global_id=excluded.global_id,
-                associated_at=excluded.associated_at,
-                method=excluded.method,
-                body_similarity=excluded.body_similarity
-            """,
-            (camera_id, local_track_id, global_id, timestamp, method, body_similarity),
-        )
-        self.connection.commit()
+        with self._lock:
+            self.connection.execute(
+                """
+                INSERT INTO associations (
+                    camera_id, local_track_id, global_id, associated_at, method, body_similarity
+                ) VALUES (?, ?, ?, ?, ?, ?)
+                ON CONFLICT(camera_id, local_track_id) DO UPDATE SET
+                    global_id=excluded.global_id,
+                    associated_at=excluded.associated_at,
+                    method=excluded.method,
+                    body_similarity=excluded.body_similarity
+                """,
+                (camera_id, local_track_id, global_id, timestamp, method, body_similarity),
+            )
+            if commit:
+                self.connection.commit()
 
-    def save_observation(self, global_id: int, observation, diagnostic) -> None:
-        self.connection.execute(
-            """
-            INSERT INTO observations (
-                global_id, camera_id, local_track_id, observed_at, decision,
-                body_similarity, second_similarity, similarity_margin
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-            """,
-            (
-                global_id,
-                observation.camera_id,
-                observation.local_track_id,
-                observation.timestamp,
-                diagnostic.decision,
-                diagnostic.best_similarity,
-                diagnostic.second_similarity,
-                diagnostic.margin,
-            ),
-        )
-        self.connection.commit()
+    def save_observation(self, global_id: int, observation, diagnostic, commit: bool = True) -> None:
+        with self._lock:
+            self.connection.execute(
+                """
+                INSERT INTO observations (
+                    global_id, camera_id, local_track_id, observed_at, decision,
+                    body_similarity, second_similarity, similarity_margin
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    global_id,
+                    observation.camera_id,
+                    observation.local_track_id,
+                    observation.timestamp,
+                    diagnostic.decision,
+                    diagnostic.best_similarity,
+                    diagnostic.second_similarity,
+                    diagnostic.margin,
+                ),
+            )
+            if commit:
+                self.connection.commit()
 
-    def save_face_embedding(self, global_id: int, embedding: np.ndarray, model_name: str, timestamp: float) -> None:
+    def save_face_embedding(
+        self, global_id: int, embedding: np.ndarray, model_name: str, timestamp: float, commit: bool = True
+    ) -> None:
         feature = np.asarray(embedding, dtype=np.float32).reshape(-1)
-        self.connection.execute(
-            """INSERT INTO face_embeddings (global_id, model_name, embedding, embedding_dimension, updated_at)
-            VALUES (?, ?, ?, ?, ?)
-            ON CONFLICT(global_id) DO UPDATE SET model_name=excluded.model_name,
-                embedding=excluded.embedding, embedding_dimension=excluded.embedding_dimension, updated_at=excluded.updated_at""",
-            (global_id, model_name, feature.tobytes(), feature.size, timestamp),
-        )
-        self.connection.commit()
+        with self._lock:
+            self.connection.execute(
+                """INSERT INTO face_embeddings (global_id, model_name, embedding, embedding_dimension, updated_at)
+                VALUES (?, ?, ?, ?, ?)
+                ON CONFLICT(global_id) DO UPDATE SET model_name=excluded.model_name,
+                    embedding=excluded.embedding, embedding_dimension=excluded.embedding_dimension, updated_at=excluded.updated_at""",
+                (global_id, model_name, feature.tobytes(), feature.size, timestamp),
+            )
+            if commit:
+                self.connection.commit()
 
-    def save_assignment_event(self, camera_id: str, local_track_id: int, global_id: int, timestamp: float, diagnostic) -> None:
-        self.connection.execute(
-            """INSERT INTO assignment_events (
-                camera_id, local_track_id, global_id, observed_at, decision, lifecycle,
-                gallery_updated, support_count, contradiction_count, body_similarity, face_similarity
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-            (camera_id, local_track_id, global_id, timestamp, diagnostic.decision,
-             diagnostic.assignment_lifecycle, int(diagnostic.gallery_updated),
-             diagnostic.support_count, diagnostic.contradiction_count,
-             diagnostic.best_similarity, diagnostic.face_similarity),
-        )
-        self.connection.commit()
+    def save_face_observation(
+        self,
+        global_id: int,
+        camera_id: str,
+        local_track_id: int,
+        timestamp: float,
+        face_similarity: float | None,
+        decision: str,
+        commit: bool = True,
+    ) -> None:
+        with self._lock:
+            self.connection.execute(
+                """INSERT INTO face_observations (
+                    global_id, camera_id, local_track_id, observed_at, face_similarity, decision
+                ) VALUES (?, ?, ?, ?, ?, ?)""",
+                (global_id, camera_id, local_track_id, timestamp, face_similarity, decision),
+            )
+            if commit:
+                self.connection.commit()
+
+    def save_assignment_event(
+        self, camera_id: str, local_track_id: int, global_id: int, timestamp: float, diagnostic, commit: bool = True
+    ) -> None:
+        with self._lock:
+            self.connection.execute(
+                """INSERT INTO assignment_events (
+                    camera_id, local_track_id, global_id, observed_at, decision, lifecycle,
+                    gallery_updated, support_count, contradiction_count, body_similarity, face_similarity
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (camera_id, local_track_id, global_id, timestamp, diagnostic.decision,
+                 diagnostic.assignment_lifecycle, int(diagnostic.gallery_updated),
+                 diagnostic.support_count, diagnostic.contradiction_count,
+                 diagnostic.best_similarity, diagnostic.face_similarity),
+            )
+            if commit:
+                self.connection.commit()
 
     def load_face_embeddings(self) -> dict[int, dict]:
-        rows = self.connection.execute("SELECT * FROM face_embeddings").fetchall()
+        with self._lock:
+            rows = self.connection.execute("SELECT * FROM face_embeddings").fetchall()
         return {
             row["global_id"]: dict(row) | {"embedding": np.frombuffer(row["embedding"], dtype=np.float32).copy()}
             for row in rows if row["embedding_dimension"] > 0
         }
 
     def load_identities(self) -> list[dict]:
-        rows = self.connection.execute("SELECT * FROM identities ORDER BY global_id").fetchall()
+        with self._lock:
+            rows = self.connection.execute("SELECT * FROM identities ORDER BY global_id").fetchall()
         records = []
         for row in rows:
             embedding = np.frombuffer(row["embedding"], dtype=np.float32).copy()
@@ -202,14 +248,17 @@ class SQLiteIdentityStore:
         return records
 
     def load_associations(self) -> list[dict]:
-        rows = self.connection.execute("SELECT * FROM associations").fetchall()
+        with self._lock:
+            rows = self.connection.execute("SELECT * FROM associations").fetchall()
         return [dict(row) for row in rows]
 
     def reset(self) -> None:
-        self.connection.executescript(
-            "DELETE FROM assignment_events; DELETE FROM face_observations; DELETE FROM face_embeddings; DELETE FROM observations; DELETE FROM associations; DELETE FROM identities;"
-        )
-        self.connection.commit()
+        with self._lock:
+            self.connection.executescript(
+                "DELETE FROM assignment_events; DELETE FROM face_observations; DELETE FROM face_embeddings; DELETE FROM observations; DELETE FROM associations; DELETE FROM identities;"
+            )
+            self.connection.commit()
 
     def close(self) -> None:
-        self.connection.close()
+        with self._lock:
+            self.connection.close()

@@ -44,6 +44,33 @@ class ConcurrentInputTests(unittest.TestCase):
         self.assertFalse(source.sources["a"].opened)
         self.assertFalse(source.sources["b"].opened)
 
+    def test_disconnected_live_source_updates_status_without_crashing_healthy_feed(self):
+        class DisconnectingLiveSource(VideoSource):
+            is_live = True
+
+            def __init__(self):
+                self.metadata = VideoMetadata(fps=30.0)
+                self.opened = False
+
+            def open(self):
+                self.opened = True
+
+            def read(self):
+                raise RuntimeError("camera unplugged")
+
+            def release(self):
+                self.opened = False
+
+        frame = np.zeros((8, 8, 3), dtype=np.uint8)
+        source = ConcurrentMultiCameraSource({"healthy": LiveFakeSource([frame]), "broken": DisconnectingLiveSource()})
+        with source:
+            packets = None
+            for _ in range(15):
+                packets = source.read()
+                if packets and source.status["broken"] == "disconnected":
+                    break
+            self.assertEqual(source.status["broken"], "disconnected")
+
 
 if __name__ == "__main__":
     unittest.main()

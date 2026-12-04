@@ -21,7 +21,7 @@ class PersonDetector:
 
     def __init__(
         self,
-        model_path: str = "yolo11n.pt",
+        model_path: str = "yolo11s.pt",
         confidence_threshold: float = 0.35,
         person_class_id: int = 0,
         device: Optional[str] = None,

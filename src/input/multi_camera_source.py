@@ -1,9 +1,12 @@
 """Read frames from several named sources through one small interface."""
 
+import logging
 from time import time
 from typing import Dict, Mapping, Optional
 
 from .video_source import FramePacket, VideoSource
+
+LOGGER = logging.getLogger(__name__)
 
 
 class MultiCameraSource:
@@ -22,6 +25,7 @@ class MultiCameraSource:
         self.sources: Dict[str, VideoSource] = dict(sources)
         self._active_ids = []
         self._sequences = {source_id: 0 for source_id in self.sources}
+        self.status = {source_id: "waiting" for source_id in self.sources}
         self._is_open = False
 
     def open(self) -> None:
@@ -32,10 +36,11 @@ class MultiCameraSource:
         try:
             for source_id, source in self.sources.items():
                 source.open()
+                self.status[source_id] = "active"
                 self._active_ids.append(source_id)
-        except Exception:
+        except Exception as exc:
             self.release()
-            raise
+            raise exc
         self._is_open = True
 
     def read(self) -> Optional[Dict[str, FramePacket]]:
@@ -46,11 +51,19 @@ class MultiCameraSource:
         still_active = []
         for source_id in self._active_ids:
             source = self.sources[source_id]
-            frame = source.read()
+            try:
+                frame = source.read()
+            except Exception as exc:
+                LOGGER.warning("Source %s disconnected: %s", source_id, exc)
+                source.release()
+                self.status[source_id] = "disconnected"
+                continue
             if frame is None:
                 source.release()
+                self.status[source_id] = "ended"
                 continue
             self._sequences[source_id] += 1
+            self.status[source_id] = "active"
             packets[source_id] = FramePacket(
                 source_id=source_id,
                 frame=frame,
