@@ -89,12 +89,16 @@ reid:
     min_blur_variance: 30.0
 
 # Each polygon uses pixel coordinates for its configured camera.
-zones: []
+zones:
 # Example:
-# - id: lobby
-#   name: Lobby
-#   camera_id: camera_1
-#   polygon: [[100, 100], [400, 100], [400, 500], [100, 500]]
+  - id: desk_around
+    name: desk_area
+    camera_id: camera_1
+    polygon: [[40, 40], [1240, 40], [1240, 680], [40, 680]]
+    capacity: 7
+    area_square_meters: 9.29
+# for 14*18ft area
+#   polygon: [[480, 450], [800, 450], [900, 680], [380, 680]]
 #   capacity: 20
 #   area_square_meters: 25.0
 
